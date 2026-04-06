@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Academic Translator Web App</title>
+    <!-- Bulma CSS for styling -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
+    <style>
+        .drop-zone {
+            border: 2px dashed #00d1b2;
+            border-radius: 5px;
+            padding: 30px;
+            text-align: center;
+            background: #fafafa;
+            color: #7a7a7a;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        .drop-zone.dragover {
+            background: #e6fdf9;
+        }
+        .file-list {
+            margin-top: 20px;
+        }
+        .progress-bar-label {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <section class="section">
+        <div class="container">
+            <h1 class="title has-text-centered">📄 PDF Academic Translator</h1>
+            <p class="subtitle has-text-centered">논문 번역을 위한 최적화된 웹 앱입니다. 다중 파일 업로드 및 번역을 지원합니다.</p>
+
+            <div class="columns is-centered">
+                <!-- 설정 패널 -->
+                <div class="column is-5">
+                    <div class="box">
+                        <h2 class="title is-4">⚙️ 설정</h2>
+                        
+                        <div class="field">
+                            <label class="label">LLM Endpoint URL</label>
+                            <div class="control">
+                                <input id="endpointUrl" class="input" type="text" value="http://dhlee04.iptime.org:11434/v1/chat/completions">
+                            </div>
+                            <p class="help">Ollama 호환 OpenAI API 주소</p>
+                        </div>
+                        <div class="field mt-3">
+                            <label class="label">LLM 모델명</label>
+                            <div class="control">
+                                <input id="modelName" class="input" type="text" value="gpt-oss:120b">
+                            </div>
+                            <p class="help">Ollama 등에 설치된 모델 이름 입력</p>
+                        </div>
+                        
+                        <div class="field is-grouped mt-2">
+                            <div class="control">
+                                <button id="btnTestEndpoint" class="button is-info is-light">🔗 Endpoint 테스트</button>
+                            </div>
+                            <p id="endpointTestStatus" class="help is-success" style="line-height:36px; padding-left:10px"></p>
+                        </div>
+
+                        <div class="field mt-5">
+                            <label class="label">Batch 사이즈 (한 번에 번역할 문장 수)</label>
+                            <div class="control">
+                                <input id="batchSize" class="input" type="number" value="3" min="1" max="10">
+                            </div>
+                            <p class="help">1로 설정하면 품질은 높으나 속도가 약간 느립니다.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 업로드 패널 -->
+                <div class="column is-7">
+                    <div class="box">
+                        <h2 class="title is-4">📁 파일 업로드 & 번역 시작</h2>
+                        <div class="drop-zone" id="dropZone">
+                            <p>여기로 PDF 파일들을 드래그 앤 드롭 하거나, 클릭하여 선택하세요.</p>
+                            <input type="file" id="fileInput" multiple accept=".pdf" style="display: none;">
+                        </div>
+                        <div id="uploadList" class="mt-2 mb-4">
+                            <!-- Selected files preview -->
+                        </div>
+                        <div class="control">
+                            <button id="btnStart" class="button is-primary is-fullwidth" disabled>🚀 선택한 파일들 번역 큐에 넣고 시작하기</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 번역 큐 및 현황 -->
+            <div class="box mt-5">
+                <h2 class="title is-4">🔄 큐 및 번역 현황</h2>
+                <div id="statusContainer">
+                    <!-- Progress items will be injected here -->
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- 스크립트 로직 -->
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const uploadList = document.getElementById('uploadList');
+        const btnStart = document.getElementById('btnStart');
+        const btnTestEndpoint = document.getElementById('btnTestEndpoint');
+        const endpointTestStatus = document.getElementById('endpointTestStatus');
+        const statusContainer = document.getElementById('statusContainer');
+        const endpointUrlInput = document.getElementById('endpointUrl');
+        const modelNameInput = document.getElementById('modelName');
+        const batchSizeInput = document.getElementById('batchSize');
+
+        let selectedFiles = [];
+
+        // Drag and Drop Logic
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            handleFiles(e.dataTransfer.files);
+        });
+        fileInput.addEventListener('change', (e) => {
+            handleFiles(e.target.files);
+        });
+
+        function handleFiles(files) {
+            for (let i = 0; i < files.length; i++) {
+                if (files[i].type === "application/pdf") {
+                    selectedFiles.push(files[i]);
+                }
+            }
+            renderUploadPreview();
+        }
+
+        function renderUploadPreview() {
+            uploadList.innerHTML = '';
+            if (selectedFiles.length > 0) {
+                const ul = document.createElement('ul');
+                selectedFiles.forEach((f, idx) => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `✔️ ${f.name} <button class="delete is-small ml-2" onclick="removeFile(${idx})"></button>`;
+                    ul.appendChild(li);
+                });
+                uploadList.appendChild(ul);
+                btnStart.disabled = false;
+            } else {
+                btnStart.disabled = true;
+            }
+        }
+
+        window.removeFile = function(index) {
+            selectedFiles.splice(index, 1);
+            renderUploadPreview();
+        };
+
+        // 테스트 엔드포인트
+        btnTestEndpoint.addEventListener('click', async () => {
+            const url = endpointUrlInput.value;
+            const model_name = modelNameInput.value || "gpt-oss:120b";
+            btnTestEndpoint.classList.add('is-loading');
+            endpointTestStatus.textContent = '';
+            endpointTestStatus.className = 'help';
+            try {
+                const res = await fetch('/test_endpoint', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ endpoint: url, model: model_name })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    endpointTestStatus.textContent = '✅ ' + data.message;
+                    endpointTestStatus.classList.add('is-success');
+                } else {
+                    endpointTestStatus.textContent = '❌ ' + data.message;
+                    endpointTestStatus.classList.add('is-danger');
+                }
+            } catch (err) {
+                endpointTestStatus.textContent = '❌ 서점 접속 오류: ' + err.message;
+                endpointTestStatus.classList.add('is-danger');
+            }
+            btnTestEndpoint.classList.remove('is-loading');
+        });
+
+        // 번역 시작
+        btnStart.addEventListener('click', async () => {
+            if (selectedFiles.length === 0) return;
+
+            const formData = new FormData();
+            for (let i = 0; i < selectedFiles.length; i++) {
+                formData.append('files[]', selectedFiles[i]);
+            }
+            formData.append('endpoint', endpointUrlInput.value);
+            formData.append('model', modelNameInput.value || "gpt-oss:120b");
+            formData.append('batch_size', batchSizeInput.value);
+
+            btnStart.classList.add('is-loading');
+            try {
+                // 1. 파일들 업로드하여 큐에 추가
+                const res = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await res.json();
+                if (data.success) {
+                    selectedFiles = []; // 초기화
+                    renderUploadPreview();
+                    
+                    // 2. 백그라운드 Worker 쓰레드 시작 트리거
+                    await fetch('/start', { method: 'POST' });
+                } else {
+                    alert("업로드 실패: " + data.error);
+                }
+            } catch(e) {
+                alert("네트워크 오류 발생");
+            }
+            btnStart.classList.remove('is-loading');
+        });
+
+        // 상태 Polling 및 UI 업데이트 (1초 간격)
+        setInterval(async () => {
+            try {
+                const res = await fetch('/status');
+                const data = await res.json();
+                updateStatusUI(data.tasks);
+            } catch (e) {}
+        }, 1000);
+
+        function updateStatusUI(tasks) {
+            if (!tasks || tasks.length === 0) {
+                statusContainer.innerHTML = '<p class="has-text-grey">현재 대기 중인 번역 파일이 없습니다.</p>';
+                return;
+            }
+            
+            let html = '';
+            tasks.forEach(task => {
+                let badgeClass = "is-light";
+                let badgeText = "대기중";
+                let progressValue = task.progress;
+                
+                if (task.status === 'running') {
+                    badgeClass = "is-warning";
+                    badgeText = "번역중";
+                } else if (task.status === 'done') {
+                    badgeClass = "is-success";
+                    badgeText = "완료";
+                    progressValue = 100;
+                } else if (task.status === 'error') {
+                    badgeClass = "is-danger";
+                    badgeText = "오류";
+                }
+
+                html += `<div class="box mb-3" style="padding: 1.25rem;">
+                    <div class="progress-bar-label">
+                        <strong>${task.filename}</strong>
+                        <span class="tag ${badgeClass}">${badgeText}</span>
+                    </div>`;
+
+                if (task.status === 'running' || task.status === 'waiting') {
+                    const isIndeterminate = (task.status === 'running' && progressValue === 0);
+                    // tqdm 스타일
+                    html += `
+                    <progress class="progress is-primary is-small" value="${isIndeterminate ? '' : progressValue}" max="100">${progressValue}%</progress>
+                    <p class="is-size-7 has-text-right">${progressValue}%</p>
+                    `;
+                }
+
+                // 완료되었고 결과 파일이 있다면 다운로드 버튼 표시 (누적됨)
+                if (task.status === 'done' && task.result_file) {
+                    html += `
+                    <div class="has-text-right mt-2">
+                        <a href="/download/${task.result_file}" class="button is-small is-success" download>
+                            ⬇️ 번역본 다운로드
+                        </a>
+                    </div>
+                    `;
+                }
+                
+                html += `</div>`;
+            });
+            statusContainer.innerHTML = html;
+        }
+
+        // 페이지 최초 진입 시 초기 데이터 로드
+        fetch('/status').then(r=>r.json()).then(d=>updateStatusUI(d.tasks)).catch(e=>{});
+    </script>
+</body>
+</html>
